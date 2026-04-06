@@ -1,0 +1,29 @@
+services:
+  technitium:
+    image: technitium/dns-server:latest
+    container_name: technitium-dns
+    environment:
+      - DNS_SERVER_ADMIN_PASSWORD=admin
+      - DNS_SERVER_DOMAIN=dns-server
+    ports:
+      - "5380:5380"   # HTTP API / Web UI
+    volumes:
+      - technitium-config:/etc/dns/config
+    restart: unless-stopped
+
+  caddy:
+    build:
+      context: ..
+      dockerfile: test/Dockerfile.caddy
+    container_name: caddy-technitium
+    depends_on:
+      - technitium
+    environment:
+      - TECHNITIUM_TOKEN=${TECHNITIUM_TOKEN:-changeme}
+    volumes:
+      - ./Caddyfile.test:/etc/caddy/Caddyfile:ro
+    profiles:
+      - caddy
+
+volumes:
+  technitium-config:

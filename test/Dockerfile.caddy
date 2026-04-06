@@ -1,0 +1,17 @@
+FROM golang:1.25rc2 AS builder
+
+RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@latest
+
+WORKDIR /src
+COPY . .
+
+RUN GOTOOLCHAIN=auto xcaddy build v2.11.2 \
+    --with github.com/spaaleks/caddy-dns-technitium=. \
+    --output /usr/bin/caddy
+
+FROM debian:bookworm-slim
+
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy
+
+ENTRYPOINT ["caddy"]
+CMD ["run", "--config", "/etc/caddy/Caddyfile"]
