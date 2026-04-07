@@ -6,7 +6,9 @@ package technitium
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/libdns/libdns"
 )
@@ -21,9 +23,16 @@ type Provider struct {
 	// This is used instead of TSIG — all requests are authenticated via this token.
 	APIToken string `json:"api_token"`
 
+	// StaleRecordTimeout is how old an _acme-challenge TXT record must be
+	// before it is considered stale and automatically cleaned up.
+	// Set to 0 to disable stale record cleanup. Default: 15 minutes.
+	StaleRecordTimeout time.Duration `json:"stale_record_timeout,omitempty"`
+
 	client *technitiumClient
 	mu     sync.Mutex
 }
+
+const defaultStaleRecordTimeout = 15 * time.Minute
 
 func (p *Provider) getClient() *technitiumClient {
 	p.mu.Lock()
@@ -44,8 +53,26 @@ func (p *Provider) GetRecords(ctx context.Context, zone string) ([]libdns.Record
 }
 
 // AppendRecords adds records to the zone. It returns the records that were added.
+// Before adding _acme-challenge TXT records, it cleans up any stale challenge
+// records that are older than StaleRecordTimeout.
 func (p *Provider) AppendRecords(ctx context.Context, zone string, records []libdns.Record) ([]libdns.Record, error) {
 	client := p.getClient()
+
+	timeout := p.StaleRecordTimeout
+	if timeout == 0 {
+		timeout = defaultStaleRecordTimeout
+	}
+	if timeout > 0 {
+		for _, rec := range records {
+			rr := rec.RR()
+			if rr.Type == "TXT" && strings.HasPrefix(rr.Name, "_acme-challenge") {
+				fqdn := libdns.AbsoluteName(rr.Name, strings.TrimSuffix(zone, "."))
+				fqdn = strings.TrimSuffix(fqdn, ".")
+				client.cleanupStaleRecords(ctx, zone, fqdn, timeout)
+			}
+		}
+	}
+
 	var added []libdns.Record
 	for _, rec := range records {
 		r, err := client.addRecord(ctx, zone, rec)
