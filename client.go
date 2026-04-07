@@ -45,10 +45,11 @@ type zoneInfo struct {
 }
 
 type dnsRecord struct {
-	Name  string          `json:"name"`
-	Type  string          `json:"type"`
-	TTL   int             `json:"ttl"`
-	RData json.RawMessage `json:"rData"`
+	Name         string          `json:"name"`
+	Type         string          `json:"type"`
+	TTL          int             `json:"ttl"`
+	RData        json.RawMessage `json:"rData"`
+	LastModified string          `json:"lastModified"`
 }
 
 type txtRData struct {
@@ -158,6 +159,51 @@ func (c *technitiumClient) updateOrCreateRecord(ctx context.Context, zone string
 		return nil, fmt.Errorf("technitium set record: %w", err)
 	}
 	return rec, nil
+}
+
+// cleanupStaleRecords queries for existing TXT records at the given domain
+// and deletes any that are older than maxAge. This prevents stale _acme-challenge
+// records from accumulating after failed or interrupted ACME challenges.
+func (c *technitiumClient) cleanupStaleRecords(ctx context.Context, zone string, domain string, maxAge time.Duration) {
+	params := url.Values{
+		"domain": {domain},
+	}
+
+	apiResp, err := c.apiGet(ctx, "/api/zones/records/get", params)
+	if err != nil {
+		return // best-effort: if we can't query, skip cleanup
+	}
+
+	var listResp listRecordsResponse
+	if err := json.Unmarshal(apiResp.Response, &listResp); err != nil {
+		return
+	}
+
+	now := time.Now()
+	for _, r := range listResp.Records {
+		if r.Type != "TXT" || r.LastModified == "" {
+			continue
+		}
+		modified, err := time.Parse(time.RFC3339, r.LastModified)
+		if err != nil {
+			// Technitium uses a format like "2026-04-05T17:04:57.2744853Z"
+			// which time.RFC3339Nano handles
+			modified, err = time.Parse(time.RFC3339Nano, r.LastModified)
+			if err != nil {
+				continue
+			}
+		}
+		if now.Sub(modified) > maxAge {
+			var rdata txtRData
+			if err := json.Unmarshal(r.RData, &rdata); err != nil {
+				continue
+			}
+			_ = c.deleteRecord(ctx, zone, libdns.TXT{
+				Name: libdns.RelativeName(strings.TrimSuffix(r.Name, "."), strings.TrimSuffix(zone, ".")),
+				Text: rdata.Text,
+			})
+		}
+	}
 }
 
 func (c *technitiumClient) deleteRecord(ctx context.Context, zone string, rec libdns.Record) error {

@@ -71,29 +71,40 @@ func TestGetRecords(t *testing.T) {
 }
 
 func TestAppendRecords(t *testing.T) {
-	called := false
+	addCalled := false
 	srv, p := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/zones/records/add" {
+		switch r.URL.Path {
+		case "/api/zones/records/get":
+			// Stale record cleanup query — return empty records
+			json.NewEncoder(w).Encode(map[string]any{
+				"status": "ok",
+				"response": map[string]any{
+					"zone":    map[string]any{"name": "example.com"},
+					"records": []any{},
+				},
+			})
+		case "/api/zones/records/add":
+			q := r.URL.Query()
+			if q.Get("token") != "test-token" {
+				t.Error("token not passed")
+			}
+			if q.Get("domain") != "_acme-challenge.example.com" {
+				t.Errorf("unexpected domain: %s", q.Get("domain"))
+			}
+			if q.Get("type") != "TXT" {
+				t.Errorf("unexpected type: %s", q.Get("type"))
+			}
+			if q.Get("text") != "challengetoken" {
+				t.Errorf("unexpected text: %s", q.Get("text"))
+			}
+			if q.Get("ttl") != "300" {
+				t.Errorf("unexpected ttl: %s", q.Get("ttl"))
+			}
+			addCalled = true
+			json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
+		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
-		q := r.URL.Query()
-		if q.Get("token") != "test-token" {
-			t.Error("token not passed")
-		}
-		if q.Get("domain") != "_acme-challenge.example.com" {
-			t.Errorf("unexpected domain: %s", q.Get("domain"))
-		}
-		if q.Get("type") != "TXT" {
-			t.Errorf("unexpected type: %s", q.Get("type"))
-		}
-		if q.Get("text") != "challengetoken" {
-			t.Errorf("unexpected text: %s", q.Get("text"))
-		}
-		if q.Get("ttl") != "300" {
-			t.Errorf("unexpected ttl: %s", q.Get("ttl"))
-		}
-		called = true
-		json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
 	})
 	defer srv.Close()
 
@@ -112,8 +123,59 @@ func TestAppendRecords(t *testing.T) {
 	if len(added) != 1 {
 		t.Fatalf("expected 1 added record, got %d", len(added))
 	}
-	if !called {
-		t.Error("API was not called")
+	if !addCalled {
+		t.Error("add API was not called")
+	}
+}
+
+func TestAppendRecords_CleansStaleRecords(t *testing.T) {
+	staleTime := time.Now().Add(-15 * time.Minute).UTC().Format(time.RFC3339Nano)
+	deleteCalled := false
+
+	srv, p := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/zones/records/get":
+			json.NewEncoder(w).Encode(map[string]any{
+				"status": "ok",
+				"response": map[string]any{
+					"zone": map[string]any{"name": "example.com"},
+					"records": []map[string]any{
+						{
+							"name":         "_acme-challenge.example.com",
+							"type":         "TXT",
+							"ttl":          120,
+							"rData":        map[string]any{"text": "old-stale-token"},
+							"lastModified": staleTime,
+						},
+					},
+				},
+			})
+		case "/api/zones/records/delete":
+			q := r.URL.Query()
+			if q.Get("text") == "old-stale-token" {
+				deleteCalled = true
+			}
+			json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
+		case "/api/zones/records/add":
+			json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
+		}
+	})
+	defer srv.Close()
+
+	records := []libdns.Record{
+		libdns.TXT{
+			Name: "_acme-challenge",
+			Text: "new-challenge-token",
+			TTL:  120 * time.Second,
+		},
+	}
+
+	_, err := p.AppendRecords(context.Background(), "example.com.", records)
+	if err != nil {
+		t.Fatalf("AppendRecords error: %v", err)
+	}
+	if !deleteCalled {
+		t.Error("stale record was not deleted")
 	}
 }
 

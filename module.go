@@ -1,6 +1,8 @@
 package technitium
 
 import (
+	"time"
+
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
 )
@@ -45,6 +47,15 @@ func (p *Provider) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 					return d.ArgErr()
 				}
 				p.APIToken = d.Val()
+			case "stale_record_timeout":
+				if !d.NextArg() {
+					return d.ArgErr()
+				}
+				dur, err := time.ParseDuration(d.Val())
+				if err != nil {
+					return d.Errf("invalid stale_record_timeout: %v", err)
+				}
+				p.StaleRecordTimeout = dur
 			default:
 				return d.Errf("unrecognized subdirective %q", d.Val())
 			}

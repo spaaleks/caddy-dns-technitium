@@ -42,16 +42,18 @@ xcaddy build \
 ```caddyfile
 {
   acme_dns technitium {
-    server_url http://your-technitium-server:5380
-    api_token  YOUR_API_TOKEN_HERE
+    server_url  http://your-technitium-server:5380
+    api_token   YOUR_API_TOKEN_HERE
+    # stale_record_timeout 15m  # optional, default 15m, set to 0 to disable
   }
 }
 
 example.com {
   tls {
     dns technitium {
-      server_url http://your-technitium-server:5380
-      api_token  YOUR_API_TOKEN_HERE
+      server_url  http://your-technitium-server:5380
+      api_token   YOUR_API_TOKEN_HERE
+      # stale_record_timeout 15m
     }
   }
   respond "Hello, HTTPS!"
